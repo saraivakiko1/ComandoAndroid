@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enviar para a TV</title>
+<style>
+  :root { --bg:#0f1a24; --card:#172634; --txt:#eceff1; --mut:#90a4ae; --acc:#4fc3f7; --ok:#81c784; --err:#e57373; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--txt); }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  p.sub { color: var(--mut); margin: 0 0 24px; }
+  #drop { display:block; border: 2px dashed #37516a; border-radius: 16px; padding: 40px 16px; text-align:center;
+          background: var(--card); cursor:pointer; transition: border-color .15s, background .15s; }
+  #drop.over { border-color: var(--acc); background:#1c3246; }
+  #drop strong { display:block; font-size:1.25rem; color: var(--acc); margin-bottom: 6px; }
+  #drop span { color: var(--mut); font-size: .95rem; }
+  input[type=file] { display:none; }
+  ul { list-style:none; padding:0; margin: 24px 0 0; }
+  li { background: var(--card); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+  .row { display:flex; justify-content:space-between; gap:12px; font-size:.95rem; }
+  .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .state { color: var(--mut); white-space:nowrap; }
+  .bar { height:6px; background:#0b131b; border-radius:3px; margin-top:8px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background: var(--acc); transition: width .2s; }
+  li.done .bar i { background: var(--ok); } li.done .state { color: var(--ok); }
+  li.fail .bar i { background: var(--err); } li.fail .state { color: var(--err); }
+  h2 { font-size: 1.05rem; color: var(--mut); margin: 32px 0 8px; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>📺 Enviar para a TV</h1>
+  <p class="sub">Escolhe os ficheiros. Ficam na box em Downloads/EnviarParaTV.</p>
+
+  <label id="drop" for="pick">
+    <strong>Escolher ficheiros</strong>
+    <span>ou arrasta-os para aqui (no PC)</span>
+  </label>
+  <input id="pick" type="file" multiple>
+
+  <ul id="queue"></ul>
+
+  <h2>Já na TV</h2>
+  <ul id="onTv"><li style="color:var(--mut)">A carregar…</li></ul>
+</main>
+
+<script>
+const queueEl = document.getElementById('queue');
+const drop = document.getElementById('drop');
+const pick = document.getElementById('pick');
+const pending = [];
+let busy = false;
+
+function size(b) {
+  if (b < 1024) return b + ' B';
+  const u = ['KB','MB','GB']; let i = -1;
+  do { b /= 1024; i++; } while (b >= 1024 && i < u.length - 1);
+  return b.toFixed(b < 10 ? 1 : 0) + ' ' + u[i];
+}
+
+function addFiles(list) {
+  for (const f of list) {
+    const li = document.createElement('li');
+    li.innerHTML = '<div class="row"><span class="name"></span><span class="state">à espera</span></div><div class="bar"><i></i></div>';
+    li.querySelector('.name').textContent = f.name + ' · ' + size(f.size);
+    queueEl.prepend(li);
+    pending.push({ file: f, li });
+  }
+  next();
+}
+
+function next() {
+  if (busy || !pending.length) return;
+  busy = true;
+  const { file, li } = pending.shift();
+  const bar = li.querySelector('.bar i');
+  const state = li.querySelector('.state');
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/upload?name=' + encodeURIComponent(file.name));
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.upload.onprogress = e => {
+    if (!e.lengthComputable) return;
+    const p = Math.round(e.loaded / e.total * 100);
+    bar.style.width = p + '%'; state.textContent = p + '%';
+  };
+  xhr.onload = () => {
+    if (xhr.status === 200) { li.className = 'done'; bar.style.width = '100%'; state.textContent = 'enviado ✓'; }
+    else { li.className = 'fail'; state.textContent = 'erro ' + xhr.status; }
+    finish();
+  };
+  xhr.onerror = () => { li.className = 'fail'; state.textContent = 'falhou'; finish(); };
+  xhr.send(file);
+  function finish() { busy = false; refresh(); next(); }
+}
+
+pick.addEventListener('change', () => { addFiles(pick.files); pick.value = ''; });
+['dragenter','dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+// Também aceita ficheiros largados em qualquer sítio da página
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { if (e.target !== drop && !drop.contains(e.target)) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
+
+async function refresh() {
+  const ul = document.getElementById('onTv');
+  try {
+    const items = await (await fetch('/list')).json();
+    ul.innerHTML = '';
+    if (!items.length) { ul.innerHTML = '<li style="color:var(--mut)">Nada ainda.</li>'; return; }
+    for (const it of items) {
+      const li = document.createElement('li');
+      li.innerHTML = '<div class="row"><span class="name"></span><span class="state"></span></div>';
+      li.querySelector('.name').textContent = it.name;
+      li.querySelector('.state').textContent = size(it.size);
+      ul.appendChild(li);
+    }
+  } catch { ul.innerHTML = '<li style="color:var(--err)">A box não responde. Confirma que a app está aberta.</li>'; }
+}
+refresh();
+</script>
+</body>
+</html>
