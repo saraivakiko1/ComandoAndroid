@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -35,3 +38,13 @@ jobs:
         with:
           name: EnviarParaTV-apks
           path: out/*.apk
+
+      - name: Guardar APKs no ramo enviar-para-tv-apks
+        run: |
+          cd out
+          git init -q -b enviar-para-tv-apks
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add *.apk
+          git commit -qm "APKs de ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" enviar-para-tv-apks
